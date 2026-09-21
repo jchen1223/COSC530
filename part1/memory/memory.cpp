@@ -1,11 +1,24 @@
+/*
+* Jeffrey Chen
+* 9/20/2026
+* Define the functions for the memory class.
+*/
+
 #include "memory.hpp"
 #include <stdexcept>
 
 using namespace std;
 
 Memory::Memory(uint64_t size) : mem(new uint8_t[size]), memSize(size) {
-    // deliberately nothing else here -- no fill, no memset, no loop.
-    // `new uint8_t[size]` with no parentheses leaves contents genuinely indeterminate.
+    // deliberately have nothing here since it is handled in the initialization.
+    // `new uint8_t[size]` with no parentheses leaves contents indeterminate and not pre populated.
+
+    // This is basically the same thing but more expensive technically since it has to be copied and then assigned.
+    // Therefore I commented this version out despite them doing the same.
+    /* 
+    mem = new uint8_t[size];
+    memSize = size;
+    */
 }
 
 uint64_t Memory::size() const {

@@ -57,7 +57,7 @@ class Hart {
         Hart(Config config, uint32_t hart_id);
 
         // read function for the csr registers. basically a getter.
-        uint32_t getCSRregister(uint32_t csr_address) const;
+        uint32_t getCSRregister(uint32_t csr_address);
         
         // write function for the csr registers. basically a setter.
         void setCSRregister(uint32_t csr_address, uint32_t value);

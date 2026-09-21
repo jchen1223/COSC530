@@ -1,7 +1,5 @@
 CXX = g++
-# CXXFLAGS = -std=c++23 -Wall -Wextra
-CXXFLAGS = -std=c++23 -Wall -Wextra -pthread
-# CXXFLAGS = -std=c++23 -Wall -Wextra -pthread -I. -Iconfig -Iregisters -Imemory
+CXXFLAGS = -std=c++23 -Wall -Wextra
 
 SRCS = main.cpp config/config.cpp registers/registers.cpp memory/memory.cpp
 OBJS = $(SRCS:.cpp=.o)

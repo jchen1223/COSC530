@@ -1,3 +1,10 @@
+/*
+* Jeffrey Chen
+* 9/20/2026
+* This parses the command line interface or config file passed through and populates the config struct. 
+* If none are passed through then it defaults to its own original value defined in the struct.
+*/
+
 #include "config.hpp"
 #include <fstream>
 #include <iostream>
@@ -5,15 +12,6 @@
 #include <stdexcept>
 
 using namespace std;
-
-/* 
- * QUESTIONS TO ASK IN OFFICE HOURS
- * 1. Are we allowed to use uint64_t?
- * 2. Are we allowed to use the std library?
- * 3. Is there a way to check the C++ version being used in the compiler?
- * 4. Is there going to be some weird formatting for the config file? I.e. comment first before the switch and the value?
- * 5. Double check the output with -f "" basically no config file given.
-*/
 
 void printConfig(const Config& config) {
     cout << "Configuration:" << endl;

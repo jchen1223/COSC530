@@ -1,20 +1,17 @@
+/*
+* Jeffrey Chen
+* 9/20/2026
+* Defines the functions for the registers class and the hart class.
+*/
+
 #include "registers.hpp"
 #include <stdexcept>
 #include <chrono>
-
-/*
-QUESTIONS TO ASK IN OFFICE HOURS:
-1. Are we allowed to use uint64_t?
-2. Are we supposed to implement the SP?
-3. If the MMU is on. Does SATP need to be 0 or 1?
-4. Double check if we are supposed to initialize the PC and the SP now.
-*/
 
 using namespace std;
 
 Registers::Registers() {
     // Initialize all registers to 0
-    /* TODO: Might need to make this uninitialized intentionally*/
     regs.fill(0); 
 }
 
@@ -92,7 +89,7 @@ Hart::Hart(Config config, uint32_t hart_id) {
 * uint32_t INSTRETH = 0xC82;
 */
 
-uint32_t Hart::getCSRregister(uint32_t csr_address) const {
+uint32_t Hart::getCSRregister(uint32_t csr_address) {
     // The switch will switch on the csr_address and check the number. Despite the different number system. 
     // It will still work because the numbers are the same in decimal and hex. The switch will just check the number.
     switch (csr_address) {
@@ -108,9 +105,14 @@ uint32_t Hart::getCSRregister(uint32_t csr_address) const {
             return cycle;
         case 0xC80: 
             return cycleh;
+
+        // These two registers addresses deal with time therefore we have to get the current time
+        // before returning it.
         case 0xC01: 
+            updateTimeRegisters();
             return time;
         case 0xC81: 
+            updateTimeRegisters();
             return timeh;
         case 0xC02: 
             return instret;
@@ -125,10 +127,12 @@ uint32_t Hart::getCSRregister(uint32_t csr_address) const {
 void Hart::setCSRregister(uint32_t csr_address, uint32_t value) {
     switch (csr_address) {
         case 0x180:
-        if (mmu_enabled) {
-            satp = value;
-        }
-        break;
+            if (mmu_enabled) {
+                satp = value;
+            }
+            break;
+
+        // These CSR regsiters are read only.
         case 0xF14: 
         case 0xC00: 
         case 0xC80: 
@@ -136,7 +140,7 @@ void Hart::setCSRregister(uint32_t csr_address, uint32_t value) {
         case 0xC81: 
         case 0xC02:
         case 0xC82: 
-            /* TODO: Writing to a read-only CSR will trigger an illegal instruction and park the HART. */
+            /* Writing to a read-only CSR will trigger an illegal instruction and park the HART. */
             throw std::runtime_error("Illegal Instruction: 0x" + std::to_string(csr_address));
             break;
         default:
