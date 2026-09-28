@@ -1,0 +1,23 @@
+Basic Valid Run
+./config -i app.elf
+
+Config File Reading
+./config -f tests/valid_config.cfg -i app.elf
+
+Precedence Test (CLI Overrides Config File)
+./config -f tests/valid_config.cfg -harts 2 -mem 1G -i override.elf
+
+Unit Suffix Handling
+./config -i app.elf -mem 2G -hz 100M -cS1 16K -cS2 64K -cS3 1M
+
+Error Test: Missing -i Switch
+./config -mem 512M
+
+Error Test: Forbidden Key in Config File
+./config -f tests/invalid_config.cfg -i app.elf
+
+Error Test: Dangling Flag Value
+./config -i app.elf -mem
+
+Error Test: Out-of-Bounds Range
+./config -i app.elf -harts 32

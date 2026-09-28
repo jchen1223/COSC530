@@ -1,0 +1,101 @@
+/*
+* Jeffrey Chen
+* 9/20/2026
+* Driver code or entry point since all the files are their own dependent file and have no entry point. 
+* This runs to show that things work and it compiles fine.
+*/
+
+#include <fstream>
+#include <iostream>
+#include <iomanip>
+#include <vector>
+#include "config/config.hpp"
+#include "registers/registers.hpp"
+#include "memory/memory.hpp"
+#include "sign_extend.hpp"
+#include "elf/elf_loader.hpp"
+
+using namespace std;
+
+int main(int argc, char** argv) {
+    try {
+        /* PART 1*/
+        // Parse configuration flags
+        Config config = parseConfig(argc, argv);
+
+        // Initialize Memory using config.mem size
+        Memory memory(config.mem);
+
+        // Initialize Harts using config and ID
+        vector<Hart> harts;
+        for (uint32_t i = 0; i < config.harts; i++) {
+            Hart hart(config, i);
+            harts.push_back(hart);
+        }
+
+        printConfig(config);
+        cout << endl;
+
+        cout << "VM Initialized successfully with " << harts.size() << " hart and " << memory.size() << " bytes of RAM." << endl;
+
+        // testing time
+        // cout << harts[0].getCSRregister(0xC81) << " " << harts[0].getCSRregister(0xC01) << endl;
+
+        // testing sign_extend.hpp
+        uint32_t test = 0xFFF;
+        uint32_t extended = signExtend(test, 11);
+        cout << "signExtend(0x" << hex << test << ", sign bit 11) = 0x" << extended << dec << endl;
+        cout << endl;
+
+        /* PART 2 */
+ 
+        vector<uint8_t> fileBuffer = readElfFileBytes(config.elf_file);
+        ElfHeader header;
+        parseElfHeader(fileBuffer, header);
+
+        cout << "e_entry  = 0x" << hex << header.e_entry << endl;
+        cout << "e_phoff  = 0x" << hex << header.e_phoff << endl;
+        cout << "e_phnum  = " << dec << header.e_phnum << endl;
+
+        vector<ProgramHeader> programHeaders = parseProgramHeaders(fileBuffer, header);
+        if (programHeaders.empty()) {
+            throw std::runtime_error("ELF has zero program headers");
+        }
+
+        // print the unfiltered program headers
+        /*
+        for (size_t i = 0; i < programHeaders.size(); i++) {
+            const ProgramHeader& ph = programHeaders[i];
+            cout << "PH[" << i << "] p_type=" << ph.p_type
+                << " p_offset=0x" << hex << ph.p_offset
+                << " p_vaddr=0x" << ph.p_vaddr
+                << " p_filesz=" << dec << ph.p_filesz
+                << " p_memsz=" << ph.p_memsz << endl;
+        }
+        */
+
+        loadSegments(fileBuffer, programHeaders, memory);
+
+        // print the filtered program headers
+        for (size_t i = 0; i < programHeaders.size(); i++) {
+            const ProgramHeader& ph = programHeaders[i];
+            cout << "PH[" << i << "] " << (ph.p_type == 1 ? "LOAD " : "SKIP ")
+                << "p_type=" << ph.p_type
+                << " p_offset=0x" << hex << ph.p_offset
+                << " p_vaddr=0x" << ph.p_vaddr
+                << " p_filesz=" << dec << ph.p_filesz
+                << " p_memsz=" << ph.p_memsz << endl;
+        }
+
+        memory.dumpToFile("mydump.bin");
+        setEntryPoint(harts, header);
+
+        cout << "PC = 0x" << hex << harts[0].pc << dec << endl;
+
+    } catch (const std::exception& e) {
+        cerr << "Error: " << e.what() << endl;
+        return 1;
+    }
+
+    return 0;
+}
