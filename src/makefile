@@ -1,7 +1,14 @@
 CXX = g++
-CXXFLAGS = -std=c++23 -Wall -Wextra
+CXXFLAGS = -std=c++23 -Wall -Wextra -MMD -MP
 
-SRCS = main.cpp config/config.cpp registers/registers.cpp memory/memory.cpp elf/elf_loader.cpp
+SRCS = main.cpp \
+       config/config.cpp \
+       registers/registers.cpp \
+       memory/memory.cpp \
+       elf/elf_loader.cpp \
+       fetch/fetch.cpp \
+       branchpredictor/branchpredictor.cpp
+
 OBJS = $(SRCS:.cpp=.o)
 TARGET = vm
 
@@ -12,4 +19,6 @@ $(TARGET): $(OBJS)
 	$(CXX) $(CXXFLAGS) -c $< -o $@
 
 clean:
-	rm -f $(OBJS) $(TARGET)
+	rm -f $(OBJS) $(OBJS:.o=.d) $(TARGET)
+
+-include $(OBJS:.o=.d)

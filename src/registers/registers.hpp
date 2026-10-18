@@ -34,6 +34,14 @@ class Registers {
 
 };
 
+// Why a HART was parked. Read later by the hart_status system call.
+enum class ParkReason : uint8_t {
+    None = 0,
+    InstrAccessFault,   // fetch address outside RAM
+    InstrPageFault,     // SV32 translation failed during fetch
+    IllegalInstruction  // e.g. write to a read-only CSR
+};
+
 class Hart {
     private:
         // decided to make this a variable so we don't always have to refer to config.mmu to check if the MMU is enabled or not. 
@@ -53,6 +61,12 @@ class Hart {
     public:
         Registers registers;    // the 32 registers each hart should have.
         uint32_t pc;            // program counter
+
+        // if true then PC frozen, and fetch emits NOPs
+        bool parked = false;                  
+        // reason for the HART to is parked
+        ParkReason parkReason = ParkReason::None; 
+        void park(ParkReason reason) { parked = true; parkReason = reason; }
 
         Hart(Config config, uint32_t hart_id);
 

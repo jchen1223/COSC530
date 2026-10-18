@@ -2,6 +2,7 @@
 #define MEMORY_HPP
 
 #include <memory>
+#include <string>
 #include <cstdint>
 
 class Memory {

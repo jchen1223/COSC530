@@ -14,6 +14,8 @@
 #include "memory/memory.hpp"
 #include "sign_extend.hpp"
 #include "elf/elf_loader.hpp"
+#include "fetch/fetch.hpp"
+#include "branchpredictor/branchpredictor.hpp"
 
 using namespace std;
 
@@ -90,7 +92,16 @@ int main(int argc, char** argv) {
         memory.dumpToFile("mydump.bin");
         setEntryPoint(harts, header);
 
-        cout << "PC = 0x" << hex << harts[0].pc << dec << endl;
+        /* PART 3: Fetch Stage */
+        // segfaulting here
+        BranchPredictor bp(config.bp, config.bpD);
+        FetchStage fetch(harts[0], memory, bp);
+        for (int i = 0; i < 4; i++) {
+            fetch.rising_edge();
+            fetch.falling_edge();
+            cout << "inst = 0x" << hex << fetch.output().inst << " pc = 0x" << harts[0].pc << dec << endl;
+        }
+        cout << "instret = " << harts[0].getCSRregister(0xC02) << endl;   // expect 4
 
     } catch (const std::exception& e) {
         cerr << "Error: " << e.what() << endl;
