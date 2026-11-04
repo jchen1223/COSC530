@@ -16,6 +16,7 @@
 #include "elf/elf_loader.hpp"
 #include "fetch/fetch.hpp"
 #include "branchpredictor/branchpredictor.hpp"
+#include "decode/decode.hpp"
 
 using namespace std;
 
@@ -93,7 +94,7 @@ int main(int argc, char** argv) {
         setEntryPoint(harts, header);
 
         /* PART 3: Fetch Stage */
-        // segfaulting here
+        
         BranchPredictor bp(config.bp, config.bpD);
         FetchStage fetch(harts[0], memory, bp);
         for (int i = 0; i < 4; i++) {
@@ -102,6 +103,27 @@ int main(int argc, char** argv) {
             cout << "inst = 0x" << hex << fetch.output().inst << " pc = 0x" << harts[0].pc << dec << endl;
         }
         cout << "instret = " << harts[0].getCSRregister(0xC02) << endl;   // expect 4
+
+        /* PART 4: Decode Stage */
+
+        // Restart at the entry point and run fetch + decode together.
+        // Rising edges first (each stage reads only the "current" latches), then falling edges.
+        harts[0].pc = header.e_entry;
+        FetchStage fetch4(harts[0], memory, bp);
+        DecodeStage decode(harts[0], config);
+        cout << "\nPart IV: fetch + decode" << endl;
+        for (int i = 0; i < 4; i++) {
+            decode.rising_edge(fetch4.output());
+            fetch4.rising_edge();
+            decode.falling_edge();
+            fetch4.falling_edge();
+
+            const Instruction& d = decode.output();
+            cout << "cycle " << i << ": inst=0x" << hex << d.inst << " pc=0x" << d.pc
+                 << " left=0x" << d.left << " right=0x" << d.right << " disp=0x" << d.disp
+                 << dec << " rd=" << int(d.rd) << " aluop=" << int(d.aluop)
+                 << " memop=" << int(d.memop) << endl;
+        }
 
     } catch (const std::exception& e) {
         cerr << "Error: " << e.what() << endl;

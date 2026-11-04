@@ -7,7 +7,8 @@ SRCS = main.cpp \
        memory/memory.cpp \
        elf/elf_loader.cpp \
        fetch/fetch.cpp \
-       branchpredictor/branchpredictor.cpp
+       branchpredictor/branchpredictor.cpp \
+       decode/decode.cpp
 
 OBJS = $(SRCS:.cpp=.o)
 TARGET = vm

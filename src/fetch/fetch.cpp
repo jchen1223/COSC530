@@ -101,7 +101,9 @@ void FetchStage::rising_edge() {
     // if we can fetch the instruction, then we can set the next instruction to be that instruction 
     // and compute the next PC to be the current PC + 4
     // fetch only fills inst field of the instruction struct. the rest of the fields will be filled in by the decode stage.
-    next.inst = word;                
+    next.inst = word;
+    // store the current PC in the instruction for later use (e.g., AUIPC)                
+    next.pc = hart.pc;  
     fetchedRealInstruction = true;
     nextPC = hart.pc + 4;           
     
