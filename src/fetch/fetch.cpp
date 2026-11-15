@@ -1,5 +1,6 @@
 #include "fetch.hpp"
 #include "../pipeline/pipeline.hpp"
+#include "../decode/decode.hpp"
 #include "../sign_extend.hpp"
 
 // constructor for the fetch stage
@@ -44,16 +45,23 @@ bool FetchStage::fetchWord(uint32_t vaddr, uint32_t& word, ParkReason& reason) {
     return true;
 }
 
-/* TODO: Find whether the instruction is a branch or jump. For now it returns false so it can always have the
-pc + 4 bytes behavior */
-bool FetchStage::isBranchOrJump(uint32_t) const {
-    return false;
+// Find whether the instruction is a branch or jump. 
+bool FetchStage::isBranchOrJump(uint32_t word) const {
+    uint32_t opcode = word & 0x7Fu;
+
+    // Returns true for JAL or BRANCH
+    return (opcode == 0x6F || opcode == 0x63); 
 }
 
-/* TODO: compute the signed branch/jump offset from the instruction's immediate fields. Placeholder returns 0. 
-This way we have the pc + 4 byte behavior for now. */
-uint32_t FetchStage::branchOffset(uint32_t) const {
-    return 0;
+// compute the signed branch/jump offset from the instruction's immediate fields. 
+uint32_t FetchStage::branchOffset(uint32_t word) const {
+    uint32_t opcode = word & 0x7Fu;
+    if (opcode == 0x6F) {
+        return extract(word, InstType::J).imm;
+    } else if (opcode == 0x63) {
+        return extract(word, InstType::B).imm;
+    }
+    return 0; 
 }
 
 // rising edge and falling edge are apart of the clock cycle. each edge represents what action the pipeline is allowed to do
@@ -105,17 +113,21 @@ void FetchStage::rising_edge() {
     // store the current PC in the instruction for later use (e.g., AUIPC)                
     next.pc = hart.pc;  
     fetchedRealInstruction = true;
-    nextPC = hart.pc + 4;           
-    
-    // The PC does not always advance by 4 since a taken branch or a jump redirects it.
-    /* TODO: decode the instruction to detect branches/jumps, consult the
-    predictor, and redirect the PC. The helpers below are placeholders for now. */
+
+    // if the instruction is a branch or jump, we need to consult the branch predictor to see if we should redirect the PC.
+    // default to nextPC if not taken
+    uint32_t predictedTarget = hart.pc + 4;  
+
     if (isBranchOrJump(word)) {
-        bool taken = predictor.predict(hart.pc);
+        // JAL never asks the predictor
+        bool isJal = ((word & 0x7Fu) == 0x6F);
+        bool taken = isJal ? true : predictor.predict(hart.pc);  
         if (taken) {
-            nextPC = hart.pc + branchOffset(word);
-        }
+            predictedTarget = hart.pc + branchOffset(word);
+        } 
     }
+    next.predictedPC = predictedTarget;   // next.pc stays the instruction's own address
+    nextPC = predictedTarget;
 
     return;
 }
@@ -124,7 +136,35 @@ void FetchStage::rising_edge() {
 // then it will publish a nop instruction to the next stage and not update the PC. 
 
 // falling edge 
-void FetchStage::falling_edge() {
+void FetchStage::falling_edge(bool stallThisCycle, bool redirectThisCycle, uint32_t redirectPC) {
+    if (redirectThisCycle) {
+        // the instruction fetched this cycle is on the wrong path, but it was still fetched, so it still
+        // counts toward instret ("flushed instructions still count").
+        if (fetchedRealInstruction) {
+            hart.incrementInstret();
+        }
+
+        // a fetch fault can only have come from the wrong path if a branch/jump was still in flight when
+        // the redirect arrives (an earlier fault would have stopped the branch from being fetched at all).
+        // undo that park so the corrected path can run. Illegal-instruction parks are untouched.
+        if (hart.parked && (hart.parkReason == ParkReason::InstrAccessFault ||
+                            hart.parkReason == ParkReason::InstrPageFault)) {
+            hart.parked = false;
+            hart.parkReason = ParkReason::None;
+        }
+
+        // emit a bubble so nothing downstream acts on garbage
+        current = Instruction{};  
+        // if the branch predictor mispredicted, we need to redirect the PC to the correct target.
+        hart.pc = redirectPC;
+        return;
+    }
+
+    if (stallThisCycle) {
+        // if the pipeline is stalled, we don't update the current instruction or the PC.
+        return;
+    }
+
     // set the current instruction to the next instruction
     current = next;
     // update the hart's PC to the next PC

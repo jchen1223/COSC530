@@ -40,14 +40,27 @@ class DecodeStage {
         Instruction next;
 
         // set on the rising edge, parks the HART on the falling edge
-        bool illegalThisCycle = false;  
+        bool illegalThisCycle = false;
 
+        // set on the rising edge, stalls the pipeline on the falling edge
+        bool stallThisCycle = false;
+        
+        // Pointer to MEM/WB pipeline latch
+        const Instruction* wb = nullptr;
+        uint32_t readReg(uint32_t idx) const;
+        
     public:
         DecodeStage(Hart& hart, const Config& config);
 
+        // points decode at the MEM/WB latch so readReg can bypass a value the writeback stage has
+        // not written into the register file yet
+        void setWriteback(const Instruction* w) { wb = w; }
+
         void rising_edge(const Instruction& input);
-        void falling_edge();
+        void falling_edge(bool squash = false, bool hold = false);
         const Instruction& output() const;
+
+        bool stalled() const;
 };
 
 

@@ -1,4 +1,5 @@
 #include "decode.hpp"
+#include "../pipeline/hazard.hpp"
 #include "../sign_extend.hpp"
 
 DecodeStage::DecodeStage(Hart& h, const Config& config)
@@ -145,6 +146,15 @@ bool decodeOp(uint32_t inst, const Fields& f, bool mEnabled, bool aEnabled, AluO
                 }         
                 switch (f.funct3) {
                     case 0: 
+                        op = AluOp::Mul;  
+                        return true;
+                    case 1: 
+                        op = AluOp::Mul;  
+                        return true;
+                    case 2: 
+                        op = AluOp::Mul;  
+                        return true;
+                    case 3: 
                         op = AluOp::Mul;  
                         return true;
                     case 4: 
@@ -355,11 +365,20 @@ bool decodeOp(uint32_t inst, const Fields& f, bool mEnabled, bool aEnabled, AluO
     return false;
 }
 
+uint32_t DecodeStage::readReg(uint32_t idx) const {
+    if (wb != nullptr && idx != 0 && wb->rd == idx) {
+        return wb->result;
+    }
+    return hart.registers.read(idx);
+}
+
 void DecodeStage::rising_edge(const Instruction& input) {
     // On the rising edge, we take the input instruction and store it in the next instruction.
     // We also reset the illegalThisCycle flag to false, as we haven't processed the instruction yet.
+    // Reset stall flag at the start of the cycle
     next = input;
     illegalThisCycle = false;
+    stallThisCycle = false;  
 
     // Classify the instruction to determine its type. If it's illegal, we emit a bubble and park the HART.
     InstType type = classify(input.inst);
@@ -384,6 +403,38 @@ void DecodeStage::rising_edge(const Instruction& input) {
         return;
     }
 
+    uint8_t ctrl = 0;
+    if (usesRs1(input.inst)) {
+        ctrl |= CTRL_USES_RS1;
+    }
+    if (usesRs2(input.inst)) {
+        ctrl |= CTRL_USES_RS2;
+    }
+    if (type == InstType::B) {
+        ctrl |= CTRL_BRANCH;
+    }
+    // JAL is the only J-type
+    if (type == InstType::J) {
+        ctrl |= CTRL_JAL;     
+    }
+    if (opcode == 0x67) {
+        ctrl |= CTRL_JALR;    
+    }
+    if (opcode == 0x2F) {
+        ctrl |= CTRL_AMO;
+    }
+
+    // current is the ID/EX latch which should be the instruction executing right now.
+    // Both LOADs and AMOs produce their register value in the Memory stage, not Execute.
+    bool producerNeedsMem = isLoadMemop(current.memop) || ((current.ctrl & CTRL_AMO) != 0);
+    if (producerNeedsMem && current.rd != 0 &&
+        ((usesRs1(input.inst) && getrs1RegisterFromOffset(input.inst) == current.rd) ||
+        (usesRs2(input.inst) && getrs2RegisterFromOffset(input.inst) == current.rd))) {
+        next = Instruction{};      
+        stallThisCycle = true;     
+        return;
+    }
+
     // EBREAK is a valid RISC-V instruction, so it is a NOP.
     // Keep the pc, replace everything else with a bubble so no later stage can mistake it for an ECALL.
     if (input.inst == 0x00100073) {
@@ -396,6 +447,14 @@ void DecodeStage::rising_edge(const Instruction& input) {
     next.aluop = static_cast<uint8_t>(op);
     next.memop = memop;
 
+    // hand execute everything it needs so it never has to inspect the instruction word itself.
+    // rs1/rs2 are read straight from the instruction bits (not from Fields) because SFENCE.VMA keeps rs2
+    // in the I-type immediate position, and stores/branches have no rd.
+    next.ctrl = ctrl;
+    next.rs1 = static_cast<uint8_t>(getrs1RegisterFromOffset(input.inst));
+    next.rs2 = static_cast<uint8_t>(getrs2RegisterFromOffset(input.inst));
+    next.funct3 = static_cast<uint8_t>(f.funct3);
+
     // next we figure out the rest of the fields to populate for the instruction structure.
     // it should be 0 if store and branch, i.e., extract leaves it 0
     next.rd = static_cast<uint8_t>(f.rd);   
@@ -404,16 +463,16 @@ void DecodeStage::rising_edge(const Instruction& input) {
         // since each category has different fields, we need to handle each one separately to
         // populate the left, right, and disp fields of the next instruction if applicable.
         case InstType::R:
-            next.left = hart.registers.read(f.rs1);
-            next.right = hart.registers.read(f.rs2);
+            next.left = readReg(f.rs1);
+            next.right = readReg(f.rs2);
             break;
 
         case InstType::I:
             if (opcode == 0x73 && f.funct3 == 0 && f.funct7 == 0x09) {
                 // SFENCE.VMA 
                 // rs1, rs2: both are register operands
-                next.left = hart.registers.read(f.rs1);
-                next.right = hart.registers.read(f.shamt);   // inst[24:20] = rs2
+                next.left = readReg(f.rs1);
+                next.right = readReg(f.shamt);   // inst[24:20] = rs2
             } else if (opcode == 0x73 && f.funct3 != 0) {
                 // CSR instructions
                 // right = unsigned 12-bit CSR number and it isn't sign-extended.
@@ -424,34 +483,34 @@ void DecodeStage::rising_edge(const Instruction& input) {
                 if (f.funct3 & 0x4) {
                     next.left = f.rs1;
                 } else {
-                    next.left = hart.registers.read(f.rs1);
+                    next.left = readReg(f.rs1);
                 }
             } else if (opcode == 0x13 && (f.funct3 == 0x1 || f.funct3 == 0x5)) {
                 // SLLI / SRLI / SRAI 
                 // the shift amount is only the low 5 bits.
-                next.left = hart.registers.read(f.rs1);
+                next.left = readReg(f.rs1);
                 next.right = f.shamt;
             } else {
                 // OP-IMM, LOAD, JALR (and ECALL)
                 // rs1 + sign-extended immediate.
-                next.left = hart.registers.read(f.rs1);
+                next.left = readReg(f.rs1);
                 next.right = f.imm;
             }
             break;
 
         case InstType::S:
             // base address
-            next.left = hart.registers.read(f.rs1);   
+            next.left = readReg(f.rs1);   
             // offset
             next.right = f.imm;
             // value to store
-            next.disp = hart.registers.read(f.rs2);   
+            next.disp = readReg(f.rs2);   
             break;
 
         case InstType::B:
             // branch offset, added to pc later
-            next.left = hart.registers.read(f.rs1);
-            next.right = hart.registers.read(f.rs2);
+            next.left = readReg(f.rs1);
+            next.right = readReg(f.rs2);
             next.disp = f.imm;                        
             break;
 
@@ -477,7 +536,19 @@ void DecodeStage::rising_edge(const Instruction& input) {
     return;
 }
 
-void DecodeStage::falling_edge() { 
+void DecodeStage::falling_edge(bool squash, bool hold) {
+    if (hold) {
+        // if the pipeline is held, we don't update the current instruction or the PC.
+        return;
+    }
+
+    if (squash) {
+        // if the pipeline is squashed, we don't update the current instruction or the PC.
+        current = Instruction{};
+        return;
+    }
+
+    // don't stall here on load hazard, because the stall is handled in the fetch stage.
     current = next;
     if (illegalThisCycle) {
         hart.park(ParkReason::IllegalInstruction);
@@ -488,4 +559,8 @@ void DecodeStage::falling_edge() {
 
 const Instruction& DecodeStage::output() const { 
     return current; 
+}
+
+bool DecodeStage::stalled() const {
+    return stallThisCycle;
 }

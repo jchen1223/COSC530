@@ -40,6 +40,11 @@ enum class ParkReason : uint8_t {
     InstrAccessFault,   // fetch address outside RAM
     InstrPageFault,     // SV32 translation failed during fetch
     IllegalInstruction  // e.g. write to a read-only CSR
+    
+    LoadAccessFault,    // load address outside RAM
+    StoreAccessFault,   // store/AMO address outside RAM
+    LoadPageFault,      // SV32 translation failed during load
+    StorePageFault      // SV32 translation failed during store/AMO
 };
 
 class Hart {

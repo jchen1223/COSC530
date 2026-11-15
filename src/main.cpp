@@ -17,6 +17,7 @@
 #include "fetch/fetch.hpp"
 #include "branchpredictor/branchpredictor.hpp"
 #include "decode/decode.hpp"
+#include "execute/execute.hpp"
 
 using namespace std;
 
@@ -99,7 +100,7 @@ int main(int argc, char** argv) {
         FetchStage fetch(harts[0], memory, bp);
         for (int i = 0; i < 4; i++) {
             fetch.rising_edge();
-            fetch.falling_edge();
+            fetch.falling_edge(false);
             cout << "inst = 0x" << hex << fetch.output().inst << " pc = 0x" << harts[0].pc << dec << endl;
         }
         cout << "instret = " << harts[0].getCSRregister(0xC02) << endl;   // expect 4
@@ -116,13 +117,61 @@ int main(int argc, char** argv) {
             decode.rising_edge(fetch4.output());
             fetch4.rising_edge();
             decode.falling_edge();
-            fetch4.falling_edge();
+            fetch4.falling_edge(false);
 
             const Instruction& d = decode.output();
             cout << "cycle " << i << ": inst=0x" << hex << d.inst << " pc=0x" << d.pc
                  << " left=0x" << d.left << " right=0x" << d.right << " disp=0x" << d.disp
                  << dec << " rd=" << int(d.rd) << " aluop=" << int(d.aluop)
                  << " memop=" << int(d.memop) << endl;
+        }
+
+        /* PART 5: Execute Stage */
+
+        // Restart at entry point and run full pipeline: fetch + decode + execute together.
+        // On the rising edge, all stages read their input latches simultaneously.
+        // Stall and branch misprediction signals are evaluated before triggering the falling edge.
+        harts[0].pc = header.e_entry;
+        FetchStage fetch5(harts[0], memory, bp);
+        DecodeStage decode5(harts[0], config);
+        
+        // Mock WB stage latch and EX/MEM stage latch to handle downstream forwarding and commits
+        Instruction memwb_latch;
+        Instruction exmem_latch;
+        ExecuteStage execute5(harts[0], bp, memwb_latch);
+
+        cout << "\nPart V: fetch + decode + execute" << endl;
+        for (int i = 0; i < 6; i++) {
+            // Rising edge: all stages evaluate based on current latches
+            decode5.setWriteback(&memwb_latch);
+            execute5.rising_edge(decode5.output());
+            decode5.rising_edge(fetch5.output());
+            fetch5.rising_edge();
+
+            // Inter-stage pipeline control signal checks
+            bool redirect = execute5.redirecting();
+            uint32_t redirectTarget = execute5.redirectTarget();
+            bool stall = decode5.stalled() && !redirect;
+
+            // Falling edge: stages latch next states and handle squashes / stalls
+            execute5.falling_edge();
+            decode5.falling_edge(redirect);
+            fetch5.falling_edge(stall, redirect, redirectTarget);
+
+            // Shift downstream pipeline latches and commit Writeback to register file
+            memwb_latch = exmem_latch;
+            exmem_latch = execute5.output();
+            if (memwb_latch.rd != 0) {
+                harts[0].registers.write(memwb_latch.rd, memwb_latch.result);
+            }
+
+            const Instruction& ex = execute5.output();
+            cout << "cycle " << i << ": inst=0x" << hex << ex.inst << " pc=0x" << ex.pc
+                 << " result=0x" << ex.result << " left=0x" << ex.left << " right=0x" << ex.right
+                 << dec << " rd=" << int(ex.rd) << " aluop=" << int(ex.aluop);
+            if (stall) cout << " [STALL]";
+            if (redirect) cout << " [REDIRECT to 0x" << hex << redirectTarget << dec << "]";
+            cout << endl;
         }
 
     } catch (const std::exception& e) {

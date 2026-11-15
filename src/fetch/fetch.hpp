@@ -26,7 +26,7 @@ class FetchStage {
         // true if this cycle's fetch faulted
         bool faultThisCycle;            
         // why it faulted
-        ParkReason faultReason;    
+        ParkReason faultReason;
 
         /* TODO: Do this in the future. */
         // SV32 translation. Not fully implemented so it fails, but fetch with SATP.MODE=1 parks the HART.
@@ -35,16 +35,17 @@ class FetchStage {
         // Reads 4 bytes at addr as a little-endian word. Returns false if out of RAM.
         bool fetchWord(uint32_t addr, uint32_t& word, ParkReason& reason);
 
-        /* TODO : real decode. For now this is a placeholder that always returns false, so fetch always advances the PC by 4. */
-        bool isBranchOrJump(uint32_t inst) const;
+        // true for BRANCH and JAL, the instructions whose target fetch can compute on its own.
+        // (JALR needs a register value, so fetch predicts it not-taken and execute always redirects.)
+        bool isBranchOrJump(uint32_t word) const;
 
-        /* TODO: compute the signed branch/jump offset from the instruction's immediate fields. Placeholder returns 0. */
-        uint32_t branchOffset(uint32_t inst) const;
+        // signed (sign-extended) B-type or J-type offset, so fetch can compute pc + offset.
+        uint32_t branchOffset(uint32_t word) const;
 
     public:
         FetchStage(Hart& h, Memory& m, BranchPredictor& bp);
         void rising_edge();
-        void falling_edge();
+        void falling_edge(bool stallThisCycle = false, bool redirectThisCycle = false, uint32_t redirectPC = 0);
         const Instruction& output() const;
 };
 #endif
