@@ -39,7 +39,7 @@ enum class ParkReason : uint8_t {
     None = 0,
     InstrAccessFault,   // fetch address outside RAM
     InstrPageFault,     // SV32 translation failed during fetch
-    IllegalInstruction  // e.g. write to a read-only CSR
+    IllegalInstruction, // e.g. write to a read-only CSR
     
     LoadAccessFault,    // load address outside RAM
     StoreAccessFault,   // store/AMO address outside RAM

@@ -6,6 +6,7 @@
 #include "../registers/registers.hpp"
 #include "../pipeline/pipeline.hpp"
 #include "../branchpredictor/branchpredictor.hpp"
+#include "../memstage/memstage.hpp"
 
 class FetchStage {
     private:
@@ -16,6 +17,7 @@ class FetchStage {
         Memory& memory;
         // every hart needs their own predictor so we need to pass in the reference to the branch predictor for this hart.
         BranchPredictor& predictor;
+        Mmu& mmu;
 
         Instruction current;   // latched output that Decode reads
         Instruction next;      // written on the rising edge
@@ -43,7 +45,7 @@ class FetchStage {
         uint32_t branchOffset(uint32_t word) const;
 
     public:
-        FetchStage(Hart& h, Memory& m, BranchPredictor& bp);
+        FetchStage(Hart& h, Memory& m, BranchPredictor& bp, Mmu& mmu);
         void rising_edge();
         void falling_edge(bool stallThisCycle = false, bool redirectThisCycle = false, uint32_t redirectPC = 0);
         const Instruction& output() const;

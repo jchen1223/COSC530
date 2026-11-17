@@ -4,6 +4,20 @@
 #include <memory>
 #include <string>
 #include <cstdint>
+#include <mutex>
+
+// make a enum class for the atomic read-modify-write operations.
+enum class AmoOp : uint8_t {
+    Add, 
+    Swap, 
+    Xor, 
+    Or, 
+    And, 
+    Min, 
+    Max, 
+    MinU, 
+    MaxU
+};
 
 class Memory {
     private:
@@ -15,11 +29,26 @@ class Memory {
         std::unique_ptr<uint8_t[]> mem;
         uint32_t memSize;
 
+        // mutable so the const readLE/readBlock can lock it
+        mutable std::mutex mtx;   
+
     public:
         explicit Memory(uint32_t size);
 
+
+        bool inBounds(uint32_t address, uint32_t width) const;
         uint8_t readByte(uint32_t address) const;
         void writeByte(uint32_t address, uint8_t value);
+
+        // Thread-safe little-endian multi-byte helpers (width = 1, 2, or 4 bytes so we can handle byte, halfword, and word accesses)
+        uint32_t readLE(uint32_t address, uint32_t width) const;
+        void writeLE(uint32_t address, uint32_t width, uint32_t value);
+
+        // Thread-safe block transfers for cache line fills and writebacks
+        void readBlock(uint32_t address, uint8_t* dst, uint32_t size) const;
+        void writeBlock(uint32_t address, const uint8_t* src, uint32_t size);
+
+        uint32_t atomicRMW(uint32_t address, uint32_t rs2Val, AmoOp op);
 
         uint32_t size() const;
 

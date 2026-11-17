@@ -260,6 +260,13 @@ void ExecuteStage::rising_edge(const Instruction& input) {
     uint32_t left = input.left; 
     uint32_t right = input.right; 
     uint32_t disp = input.disp;
+    // this instruction was held last tick: start from the operands that were already forwarded for it,
+    // because the instruction that produced them has left the forwarding window by now.
+    if (pinned) {
+        left = pinLeft;
+        right = pinRight;
+        disp = pinDisp;
+    }
     if (input.ctrl & CTRL_USES_RS1) {
         left = forward(input.rs1, left);
     }
@@ -333,8 +340,8 @@ void ExecuteStage::rising_edge(const Instruction& input) {
     // now we have to handle branches and jumps and compare them against the fetch prediction.
     // decode tagged them in ctrl, so there is no opcode check here.
     bool isBranch = (input.ctrl & CTRL_BRANCH) != 0;
-    bool isJal    = (input.ctrl & CTRL_JAL)    != 0;
-    bool isJalr   = (input.ctrl & CTRL_JALR)   != 0;
+    bool isJal = (input.ctrl & CTRL_JAL) != 0;
+    bool isJalr = (input.ctrl & CTRL_JALR) != 0;
 
     if (isBranch || isJal || isJalr) {
         // actual direction: conditional branches read the NZCV flags of the Sub the ALU just did,
@@ -371,12 +378,27 @@ void ExecuteStage::rising_edge(const Instruction& input) {
     }
 }
 
-void ExecuteStage::falling_edge(bool hold) {
-    if (hold) {
-        // same thing, if the pipeline is held, we don't update the current instruction or the PC.
+void ExecuteStage::falling_edge(bool hold, bool squash) {
+    // squash: an older instruction faulted in the memory stage, so whatever is executing is younger than
+    // the fault and must vanish without side effects (no latch, no predictor update).
+    if (squash) {
+        pinned = false;
+        updatePending = false;
+        current = Instruction{};
         return;
     }
-
+    // structural stall: this instruction is not consumed, it will be re-executed once the stall ends,
+    // so neither the EX/MEM latch nor the branch predictor may change now (no double update).
+    if (hold) {
+        updatePending = false;
+        pinned = true;
+        pinLeft = next.left;
+        pinRight = next.right;
+        pinDisp = next.disp;
+        return;
+    }
+    // the instruction is consumed now, so the next one starts from its own decoded operands
+    pinned = false;
     if (updatePending) {
         predictor.update(updatePC, updateTaken);
         // Reset for next cycle

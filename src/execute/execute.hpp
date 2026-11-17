@@ -38,6 +38,13 @@ class ExecuteStage {
         uint32_t updatePC = 0;
         bool updateTaken = false;
 
+        // Operands that were already forwarded for the instruction currently being held. While the memory
+        // stage stalls, the producer that was in the forwarding window moves on, so these keep the value alive.
+        bool pinned = false;
+        uint32_t pinLeft = 0;
+        uint32_t pinRight = 0;
+        uint32_t pinDisp = 0;
+
         // Redirect state
         bool redirectThisCycle = false;
         uint32_t redirectPC = 0;
@@ -48,7 +55,8 @@ class ExecuteStage {
         ExecuteStage(Hart& hart, BranchPredictor& predictor, const Instruction& memwb);
 
         void rising_edge(const Instruction& input);
-        void falling_edge(bool hold = false);
+        // hold: freeze the EX/MEM latch while the memory stage is stalled (see MemStage).
+        void falling_edge(bool hold = false, bool squash = false);
         const Instruction& output() const;
 
         // True when the branch/jump now in execute was mispredicted. The driver reads this between the

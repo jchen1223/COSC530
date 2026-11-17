@@ -12,7 +12,8 @@ SRCS = main.cpp \
        execute/execute.cpp \
        memstage/memstage.cpp \
        memstage/cache.cpp \
-       memstage/mmu.cpp 
+       memstage/mmu.cpp \
+       memstage/memsys.cpp
 
 OBJS = $(SRCS:.cpp=.o)
 TARGET = vm

@@ -18,6 +18,9 @@
 #include "branchpredictor/branchpredictor.hpp"
 #include "decode/decode.hpp"
 #include "execute/execute.hpp"
+#include "memstage/mmu.hpp"
+#include "memstage/memsys.hpp"
+#include "memstage/memstage.hpp"
 
 using namespace std;
 
@@ -97,7 +100,8 @@ int main(int argc, char** argv) {
         /* PART 3: Fetch Stage */
         
         BranchPredictor bp(config.bp, config.bpD);
-        FetchStage fetch(harts[0], memory, bp);
+        Mmu mmu(harts[0], memory, config);
+        FetchStage fetch(harts[0], memory, bp, mmu);
         for (int i = 0; i < 4; i++) {
             fetch.rising_edge();
             fetch.falling_edge(false);
@@ -110,7 +114,7 @@ int main(int argc, char** argv) {
         // Restart at the entry point and run fetch + decode together.
         // Rising edges first (each stage reads only the "current" latches), then falling edges.
         harts[0].pc = header.e_entry;
-        FetchStage fetch4(harts[0], memory, bp);
+        FetchStage fetch4(harts[0], memory, bp, mmu);
         DecodeStage decode(harts[0], config);
         cout << "\nPart IV: fetch + decode" << endl;
         for (int i = 0; i < 4; i++) {
@@ -132,7 +136,7 @@ int main(int argc, char** argv) {
         // On the rising edge, all stages read their input latches simultaneously.
         // Stall and branch misprediction signals are evaluated before triggering the falling edge.
         harts[0].pc = header.e_entry;
-        FetchStage fetch5(harts[0], memory, bp);
+        FetchStage fetch5(harts[0], memory, bp, mmu);
         DecodeStage decode5(harts[0], config);
         
         // Mock WB stage latch and EX/MEM stage latch to handle downstream forwarding and commits
@@ -172,6 +176,77 @@ int main(int argc, char** argv) {
             if (stall) cout << " [STALL]";
             if (redirect) cout << " [REDIRECT to 0x" << hex << redirectTarget << dec << "]";
             cout << endl;
+        }
+
+
+        /* PART 6: Memory Stage */
+
+        // Fresh HART so Part V's mock register writes don't leak in. Full 4-stage pipeline with a mock writeback.
+        Hart hart6(config, 0);
+        hart6.pc = header.e_entry;
+        BranchPredictor bp6(config.bp, config.bpD);
+        Mmu mmu6(hart6, memory, config);
+        MemSystem memsys(memory, config);
+        FetchStage fetch6(hart6, memory, bp6, mmu6);
+        DecodeStage decode6(hart6, config);
+        MemStage mem6(hart6, memsys, mmu6);
+        // execute and decode forward from the real MEM/WB latch (the memory stage's output)
+        ExecuteStage execute6(hart6, bp6, mem6.output());
+        decode6.setWriteback(&mem6.output());
+
+        cout << "\nPart VI: fetch + decode + execute + memory (first 200 cycles)" << endl;
+        uint32_t stallCycles = 0;
+        for (int i = 0; i < 200; i++) {
+            // rising edge: every stage reads only "current" latches
+            mem6.rising_edge(execute6.output());
+            execute6.rising_edge(decode6.output());
+            decode6.rising_edge(fetch6.output());
+            fetch6.rising_edge();
+
+            bool memFault = mem6.faulted();
+            bool memStall = mem6.stalled();
+            if (memStall) {
+                stallCycles++;
+            }
+            bool redirect = execute6.redirecting() && !memFault && !memStall;
+            bool loadUse = decode6.stalled() && !redirect;
+
+            // writeback (falling edge): the instruction in the MEM/WB latch writes the register file
+            const Instruction& wb = mem6.output();
+            if (wb.rd != 0) {
+                hart6.registers.write(wb.rd, wb.result);
+            }
+
+            // falling edges. fetch/decode/execute first, memory last (its fault parks the HART).
+            if (memFault) {
+                // a fault squashes everything younger and leaves the PC on the faulting instruction
+                execute6.falling_edge(false, true);
+                decode6.falling_edge(true);
+                fetch6.falling_edge(false, true, mem6.faultPC());
+            } else {
+                execute6.falling_edge(memStall);
+                decode6.falling_edge(redirect, memStall);
+                fetch6.falling_edge(loadUse || memStall, redirect, execute6.redirectTarget());
+            }
+            mem6.falling_edge();
+
+            const Instruction& m = mem6.output();
+            if (m.memop != 0 || (m.ctrl & CTRL_AMO)) {
+                cout << "cycle " << i << ": MEM inst=0x" << hex << m.inst << " pc=0x" << m.pc
+                     << " result=0x" << m.result << dec << " rd=" << int(m.rd) << endl;
+            }
+            if (i == 199 || hart6.parked) {
+                cout << "memory stall cycles: " << stallCycles << endl;
+                for (uint32_t lvl = 1; lvl <= memsys.levels(); lvl++) {
+                    const Cache* c = memsys.cache(0, lvl);
+                    cout << "L" << lvl << ": hits=" << c->hits() << " misses=" << c->misses() << endl;
+                }
+            }
+            if (hart6.parked) {
+                cout << "cycle " << i << ": HART parked, reason=" << int(hart6.parkReason)
+                     << " pc=0x" << hex << hart6.pc << dec << endl;
+                break;
+            }
         }
 
     } catch (const std::exception& e) {

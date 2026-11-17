@@ -6,29 +6,24 @@
 // constructor for the fetch stage
 // it'll just need the reference to the hart, memory, and the hart's pc. 
 // The hart's pc will be used to fetch the first instruction.
-FetchStage::FetchStage(Hart& h, Memory& m, BranchPredictor& bp)
-    : hart(h), memory(m), predictor(bp), nextPC(h.pc),
+FetchStage::FetchStage(Hart& h, Memory& m, BranchPredictor& bp, Mmu& mmuRef)
+    : hart(h), memory(m), predictor(bp), mmu(mmuRef), nextPC(h.pc),
       fetchedRealInstruction(false), faultThisCycle(false), faultReason(ParkReason::None) {}
-
-/* TODO: Do this in a later checkpoint */
-// Stub for SV32 translation (the MMU/TLB comes in a later part).
-bool FetchStage::translate(uint32_t, uint32_t&) const {
-    return false;
-}
 
 bool FetchStage::fetchWord(uint32_t vaddr, uint32_t& word, ParkReason& reason) {
     uint32_t paddr = vaddr;
 
-    // SATP.MODE is bit 31. If set, the address is virtual and must be translated.
-    if ((hart.getCSRregister(0x180) >> 31) != 0) {
-        if (!translate(vaddr, paddr)) {
-            reason = ParkReason::InstrPageFault;
-            return false;
-        }
+    // The MMU checks SATP.MODE itself (BARE / -mmu off => paddr == vaddr) and walks SV32 otherwise.
+    // Fetch does not stall for the walk cost (it has no stall input), so the cycles are ignored.
+    uint32_t walkCycles = 0;
+    MmuStatus status = mmu.translate(vaddr, AccessType::Fetch, paddr, walkCycles);
+    if (status != MmuStatus::Ok) {
+        reason = (status == MmuStatus::AccessFault) ? ParkReason::InstrAccessFault : ParkReason::InstrPageFault;
+        return false;
     }
 
     // check if the address is within the bounds of the memory
-    if (paddr > memory.size() || memory.size() - paddr < 4) {
+    if (!memory.inBounds(paddr, 4)) {
         reason = ParkReason::InstrAccessFault;
         return false;
     }
@@ -38,10 +33,8 @@ bool FetchStage::fetchWord(uint32_t vaddr, uint32_t& word, ParkReason& reason) {
     
     // little eidan so we have to read the least significant byte first and then shift the next byte by 8 bits, 
     // the next by 16 bits, and the last by 24 bits.
-    word = static_cast<uint32_t>(memory.readByte(paddr))
-         | (static_cast<uint32_t>(memory.readByte(paddr + 1)) << 8)
-         | (static_cast<uint32_t>(memory.readByte(paddr + 2)) << 16)
-         | (static_cast<uint32_t>(memory.readByte(paddr + 3)) << 24);
+    // readLE takes the RAM lock, so a fetch can never see a half-written word from another HART.
+    word = memory.readLE(paddr, 4);
     return true;
 }
 
@@ -157,12 +150,20 @@ void FetchStage::falling_edge(bool stallThisCycle, bool redirectThisCycle, uint3
         current = Instruction{};  
         // if the branch predictor mispredicted, we need to redirect the PC to the correct target.
         hart.pc = redirectPC;
+        // the PC moved, so this was a real cycle for the HART.
+        hart.incrementTickCycle();
         return;
     }
 
     if (stallThisCycle) {
         // if the pipeline is stalled, we don't update the current instruction or the PC.
         return;
+    }
+
+    // Zicntr: the cycle counter only counts cycles where the PC is not frozen. A stalled cycle returned
+    // above, and a parked HART (PC frozen, fetching NOPs) must not count either.
+    if (!hart.parked) {
+        hart.incrementTickCycle();
     }
 
     // set the current instruction to the next instruction
