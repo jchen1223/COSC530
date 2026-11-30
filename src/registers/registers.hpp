@@ -44,7 +44,8 @@ enum class ParkReason : uint8_t {
     LoadAccessFault,    // load address outside RAM
     StoreAccessFault,   // store/AMO address outside RAM
     LoadPageFault,      // SV32 translation failed during load
-    StorePageFault      // SV32 translation failed during store/AMO
+    StorePageFault,     // SV32 translation failed during store/AMO
+    Stopped             // parked by the stop_hart system call (Part VII); appended last so older values keep their numbers
 };
 
 class Hart {

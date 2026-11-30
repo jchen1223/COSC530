@@ -129,7 +129,20 @@ void FetchStage::rising_edge() {
 // then it will publish a nop instruction to the next stage and not update the PC. 
 
 // falling edge 
-void FetchStage::falling_edge(bool stallThisCycle, bool redirectThisCycle, uint32_t redirectPC) {
+void FetchStage::falling_edge(bool stallThisCycle, bool redirectThisCycle, uint32_t redirectPC, bool serializing) {
+    if (redirectThisCycle && serializing) {
+        // drop whatever was fetched this cycle because it is younger than an ECALL and refetch it later.
+
+        // nothing is counted toward instret and fetch faults from the dropped fetch are ignored, because the
+        // same address will be fetched again once the ECALL has retired. but the HART's own cycle still counts.
+        current = Instruction{};
+        hart.pc = redirectPC;
+        if (!hart.parked) {
+            hart.incrementTickCycle();
+        }
+        return;
+    }
+
     if (redirectThisCycle) {
         // the instruction fetched this cycle is on the wrong path, but it was still fetched, so it still
         // counts toward instret ("flushed instructions still count").

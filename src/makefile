@@ -1,5 +1,5 @@
 CXX = g++
-CXXFLAGS = -std=c++23 -Wall -Wextra -MMD -MP
+CXXFLAGS = -std=c++23 -O2 -Wall -Wextra -MMD -MP
 
 SRCS = main.cpp \
        config/config.cpp \
@@ -13,7 +13,8 @@ SRCS = main.cpp \
        memstage/memstage.cpp \
        memstage/cache.cpp \
        memstage/mmu.cpp \
-       memstage/memsys.cpp
+       memstage/memsys.cpp \
+       writeback/writeback.cpp
 
 OBJS = $(SRCS:.cpp=.o)
 TARGET = vm

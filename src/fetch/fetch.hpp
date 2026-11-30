@@ -47,7 +47,7 @@ class FetchStage {
     public:
         FetchStage(Hart& h, Memory& m, BranchPredictor& bp, Mmu& mmu);
         void rising_edge();
-        void falling_edge(bool stallThisCycle = false, bool redirectThisCycle = false, uint32_t redirectPC = 0);
+        void falling_edge(bool stallThisCycle = false, bool redirectThisCycle = false, uint32_t redirectPC = 0, bool serializing = false);
         const Instruction& output() const;
 };
 #endif

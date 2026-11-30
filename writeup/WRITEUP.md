@@ -1878,6 +1878,277 @@ For SLT/SLTU, the ALU result is just the condition bit placed in bit 0 (result =
 	Pin down your carry convention and never reverse it. This document defines C from subtraction so that C == 1 means "no borrow" (a >= b unsigned). If you instead treat C as the raw borrow bit, every unsigned branch (BLTU/BGEU) and SLTU silently inverts, which is a miserable bug to find late in the semester. Compute C one way, write a unit test for BLTU/BGEU at the 0xFFFFFFFF boundary, and leave it alone
 
 
+
+Part VI: Memory
+
+    Submit File. Write your memory code in its own source code file.
+
+    Load and Store. The memory stage is only used for AMO, LOAD, and STORE instructions.
+
+        AMO. Atomic memory operations read-modify-write memory where only the write is visible to other HARTS. In other words, the memory operations cannot be interrupted.
+
+        Store. The STORE instructions will use the strval value to store to the memory address calculated by the ALU and stored into result.
+
+        Load. The LOAD instruction will take the result, load the value from memory, and store the value from memory into result.
+
+            Sign Extension (signed). The lb and lh instructions will sign-extend to fill the 32 bits.
+
+            Zero Extension (unsigned). The lbu and lhu instructions will zero-extend to fill 32 bits.
+
+    LOAD Result Overwrite. Overwrite the result field with the output of the memory stage if memop is LOAD. The actual write to the destination register will be performed in the writeback stage.
+
+    Memory Seam. Just like the fetch stage, you must use your memory seam to AMO/LOAD/STORE the value since the address might be a virtual memory address needing translation.
+
+    Page Faults. Page faults cannot be resolved by your virtual machine since there is no operating system on top of it. If an AMO/STORE or LOAD faults, park the HART.
+
+        Restarts. The faulting HART can be restarted by using the start_hart system call.
+
+        Status. The page fault can be read by the software through the hart_status system call, so it’s important to track what caused your HART to park.
+
+	The memory stage is the main source of structural stalls. On a cache miss the stage must wait while the line is fetched from a lower level (or main memory), and it must contend for the shared L3/memory locks. When memory cannot complete in one tick, stall the pipeline behind it rather than advancing with stale data. See Pipeline Hazards.
+
+Part VII: Writeback
+
+    Submit File. Write your writeback code in its own source code file.
+
+    Writeback Stage. The writeback stage writes the result into the rd (register destination) in the register file.
+
+        Zero Register (x0). The zero register, x0, discards writes and always reads as 0.
+
+            No RD. Instructions that do not have a destination register, such as a B-type or S-type, then rd will be set to 0, so the writeback stage WILL ALWAYS WRITE, but since rd=0 is hardwired to 0, it has the same effect as discarding the write.
+
+    System Instructions. For the ECALL instruction, the writeback stage will execute the system call. This allows the system call to perform its action on the rising edge and write its result, if there is one, to the destination register.
+
+        System Call Interface. You will need to support a system call interface.
+
+            ABI. The system call number will be placed in the a7 register (x17). Then, the arguments to the system call will go into a0 through a6 (x10 through x16).
+
+        System Calls. The system call table below contains the system calls your machine must support.
+
+Table 8. System Calls Call 	a7 	Description
+
+Virtual Machine Calls 0x0X
+
+exit
+	
+
+0x00 (0)
+	
+
+Exits the virtual machine. The parameter a0 will be the exit code. Your virtual machine will also exit with this code, such that the host operating system can read it.
+
+IO Calls (0x1X)
+
+putchar
+	
+
+0x10 (16)
+	
+
+Puts the character in the lower 8 bits of a0 to standard output (or to the output file if -o was given).
+
+getchar
+	
+
+0x11 (17)
+	
+
+Reads the next character from standard input and places the character into a0. If there is no character, this will return -1. This system call does NOT block.
+
+HART Management (0x2X)
+
+start_hart
+	
+
+0x20 (32)
+	
+
+Starts a given HART, sets the given SATP register, and jumps to the given PC. If HART is already started, this does nothing. The HART ID to start is in a0, the value to set the SATP register is in a1, the memory address to jump the HART to is in a2, and an "opaque" value is stored into a3. This register will just be passed to the waking HART as it was found. This is typically used to store data on what a HART should do once it wakes. Returns 0 (false) if the HART ID is invalid or 1 (true) if the HART starts.
+
+stop_hart
+	
+
+0x21 (33)
+	
+
+Stops the HART that calls this system call. There are no parameters for this system call. If ALL HARTs are stopped, your virtual machine will terminate as if exit was called.
+
+hart_status
+	
+
+0x22 (34)
+	
+
+Gets the status of the given HART. The request HART id will be in the a0 register. See HART Status System Call for what this call returns.
+
+Custom Calls (0x1XXX)
+
+    Return Register. The requested value will be in the a0 register after the system call executes.
+
+    Invalid System Call Number. Any invalid system call number will return 0xdeadbeef in a0.
+
+        Custom System Calls. You may use any system call number between [0x1000..0x1FFF] for your own purposes. We will never test with system call numbers in this range.
+
+	Because syscalls run in writeback and multiple HARTs can reach writeback in the same tick, putchar/getchar must serialize on the shared I/O lock so characters from different HARTs do not interleave mid-write. exit must signal all stage threads to drain and stop cleanly. Do not leave threads blocked on the barrier!
+Multi-HART Bootstrapping
+
+    HART Race. Your machine has -harts hardware threads, and ALL HART’s will be set to e_entry which begins the "HART race".
+
+        Software Parking. It is up to the software to control the HARTS. Typically, the software will read the mhartid and park all non-0 HARTs by having each call stop_hart.
+
+    HART Numbers. The HART ID number will start with 0 and go to num_harts - 1.
+
+    One Address Space. There is a single memory image. A started HART executes the same program already in memory; it simply begins fetching at the entry PC it is given (typically a function the program wants to run on another core).
+
+Dormant HART State
+
+    Dormant Threading. A dormant HART does not stop the host thread. Its pipeline stage threads stay alive and continue to meet the barrier. Therefore, the barrier’s counter does not change based on a HART’s state (see Multithreading and Locking).
+
+        Pipeline Bubbles. A dormant HART produces NOPs and freezes the program counter (aka a pipeline bubble).
+
+    Cache MESI Protocol. A dormant HART’s caches will sit in an all-Invalid state; therefore, no special action is needed at wake time.
+
+        Waking. When start_hart releases a HART, and it touches a cache line that another HART holds in Modified, your normal MESI transitions handle it.
+
+Table 9. Dormant HARTs Aspect 	Dormant HART behavior
+
+Stage threads
+	
+
+Alive; hit the barrier twice per tick so the party count stays constant.
+
+Fetch
+	
+
+Does not read memory; injects a bubble every tick.
+
+Program counter
+	
+
+Frozen (no advance).
+
+Register file/CSRs
+	
+
+Initialized and stable; mhartid already reads its own id.
+
+L1/L2 caches
+	
+
+Valid but empty (all lines Invalid) so the HART is a legal MESI participant the moment it starts.
+
+Coherency
+	
+
+Generates no bus traffic while dormant.
+HART Start/Stop System Calls
+
+The HART management system calls include starting and stopping (parking) HARTS. Like all syscalls, they execute in the writeback stage.
+
+    ABI. start_hart passes the target id in a0 (x10), the SATP value in a1 (x11), the entry PC in a2 (x12), and one argument in a3 (x13).
+
+        Initializing Registers. Your machine will set the program counter and SATP and a3 register of the requested HART in a0.
+
+    Phase Alignment. start_hart runs in in the calling HART’s writeback on a rising edge, but it writes to another HART’s PC and registers. To avoid a race with that HART’s decode stage, apply the target’s started state on the falling edge (same latch discipline as everything else). Then, the target HART begins fetching on the next rising edge.
+
+    Virtual Address in PC. Since the SATP register is set before the fetch, the fetch may be a virtual memory address. However, if the caller sets SATP.MODE=0 in a1, then the fetch will be a physical memory address.
+
+    Restart. A HART that was stopped may be started again. The stop_hart system call returns a HART to the dormant state only and does not destroy it.
+
+HART Status System Call
+Table 10. hart_status Return Values Returns 	Description
+
+-1
+	
+
+The HART doesn’t exist.
+
+0
+	
+
+The HART is running.
+
+1
+	
+
+The HART is parked due to a stop_hart system call.
+
+2
+	
+
+The HART is parked due to an AMO/STORE page fault.
+
+3
+	
+
+The HART is parked due to a LOAD page fault.
+
+4
+	
+
+The HART is parked due to a FETCH page fault.
+
+5
+	
+
+The HART is parked due to an illegal instruction.
+
+6
+	
+
+The HART is parked due to an access fault.
+Edge Cases
+
+    Handling Edge Cases. Handle each of the edge cases below explicitly.
+
+Table 11. HART Management Edge Cases Case 	Required behavior
+
+start_hart on an already-running HART
+	
+
+Error; ignore the request.
+
+start_hart with id >= num_harts
+	
+
+Error (illegal HART id).
+
+start_hart with id < 0
+	
+
+Error (illegal HART id).`
+
+start_hart on a previously stopped HART
+	
+
+Allowed; the HART restarts at the new passed PC.
+
+stop_hart on the caller itself
+	
+
+Allowed; the HART re-parks at the end of the current instruction.
+Termination
+
+    Termination Criteria. Your virtual machine terminates (exits) when either:
+
+        Any HART executes the exit syscall (this terminates the whole machine), or
+
+        Every HART is dormant/stopped at once (nothing left to run).
+
+    No Running HARTs. If stop_hart brings the running-HART count to zero, trigger the same clean drain-and-shutdown path as exit.
+
+        Cleanup. Signal all stage threads to release the barrier and stop.
+
+        Deadlock. Never leave a thread blocked on the barrier.
+
+Determinism
+
+    Racing WB Stage. When multiple HARTs reach writeback in the same tick, their side effects (e.g., putchar/getchar/start_hart/stop_hart) must be serialized in a fixed order for reproducible grading output.
+
+        HART Synchronization Order. Service HART side effects in ascending HART id order within a tick, and serialize I/O on the shared I/O lock described in Multithreading and Locking.
+
+
+
 Pipeline Hazards: Stalling and Forwarding
 
 Once you overlap five instructions all together, a later instruction may need a value that an earlier, still-in-flight instruction has not yet produced. These are pipeline hazards, and you must handle them to get correct results. There are three kinds.
@@ -1953,3 +2224,175 @@ Implementing Bubbles and Stalls
     Stall / freeze. Do not advance the PC, do not overwrite the frozen stage’s input latch so it presents the same instruction next tick, and load the downstream latch with a bubble so the rest of the pipeline keeps draining.
 
 	Data and control hazards are per-HART concerns. Each HART has its own pipeline, register file, and predictor, so one HART’s hazards never involve another HART’s registers. Cross-HART correctness is instead a memory-ordering concern, handled by the cache-coherency protocol and by making AMO instructions atomic (see Multithreading and Locking). 
+
+Recommendations
+
+This is a semester-long project, and the parts are not independent. Decisions you make in the first two weeks (how the pipeline talks to memory, what a pipeline register looks like, how the clock drives the threads) determine whether the parts work together cleanly or force a rewrite.
+
+My recommendations below are some good ways to design your project so that an early wrong turn does not cost you the entire semester.
+Design the Hard-to-Change Things First
+
+A handful of interfaces are touched by every later part. Get the API correct before you write the behavior behind them; you can refine the implementation later, but changing the interface ripples through everything.
+Interface 	Why it must be stable from day one
+
+Memory access (read(addr,size) / write(addr,size,val))
+	
+
+Fetch, load, and store all call it. Cache, the TLB, and the MMU eventually live behind this call. If stages poke a raw byte array directly, you will have to rewrite every stage when caching and translation arrive. See The Memory Seam.
+
+Register file (read(idx) / write(idx,val))
+	
+
+Decode reads it, writeback writes it, forwarding inspects around it. Bake in the x0-is-always-zero rule and the read-on-rising / write-on-falling timing here, once.
+
+Sign extension (sext(value, sign_bit))
+	
+
+Used by nearly every immediate in decode. Write the branchless version once and never think about it again.
+
+Pipeline register (the instruction structure)
+	
+
+This struct is the only thing passed between stages. Every field you will ever need should have a home in it now, even if unused until a later part. Double-buffer it (current/next) from the start.
+
+The clock / barrier
+	
+
+The two-phase, barrier-synchronized clock is the skeleton every stage hangs on. Build it and prove it deterministic before adding stages.
+
+If you ever find yourself going around one of your interfaces (e.g., a stage that indexes the raw memory array, code that special-cases x0 in three different files, an immediate that relies on the host’s int width) treat it as a warning sign that your interface design was wrong. Fix the interface rather than adding more and more special cases.
+The Memory Seam
+
+The single most valuable structural idea in this project is to make all memory traffic go through one narrow interface, then layer the subsystems behind that interface:
+
+stage   ↦  MMU (translate)   ↦  cache hierarchy (L1 → L2 → L3)   ↦  physical RAM
+
+    Build the layers bottom-up: raw RAM first, then drop the cache in front of it, then address translation in front of that. Each layer honors the same read/write contract, so adding one never changes a caller.
+
+    Recall that loads, stores, AND instruction fetches may all use cache.
+
+    Your configuration switches are designed to let you disable upper layers for debugging: -cL 0 bypasses the cache, -mmu off forces BARE mode, -tlb 0 disables the TLB. Keep those bypass paths working the whole semester. A correctness bug is far easier to localize when you can turn caching and translation off and confirm the pipeline still produces the right answer.
+
+The Weakest Link: Memory Speed
+
+Return a latency as a cycle count as well as data from the memory interface. The pipeline can use that number to decide how many cycles to stall (see Pipeline Hazards). Building this early means the cache and memory can run slower later without any change to how stages stall.
+Correctness Before Microarchitecture
+
+Everything the cache, branch predictor, TLB, and MMU add is timing and statistics, never a change to what the program computes. Use that fact. Reach a functionally correct machine first, then layer performance features on top of a design you can already trust.
+
+A milestone order that keeps you out of trouble:
+
+    Functional core (golden reference). A single-instruction-at-a-time loop: fetch, decode, execute, memory, writeback, no overlap, no threads. Run the provided ELF test programs and get correct output from the syscalls. This slow interpreter becomes your golden reference; every later, fancier version must produce identical architectural results.
+
+    Overlap into five threaded stages driven by the two-phase barrier clock, but assume no hazards yet (test with independent instructions).
+
+    Hazards: add stalling first (always correct), then forwarding, then the load-use stall, then branch resolution and squashing.
+
+    Branch prediction: add the 2-bit shift-register predictor and verify it only changes speed, not results, versus the golden reference.
+
+    Memory system: add the cache hierarchy, then coherency, then the TLB and MMU, one layer at a time behind the memory seam.
+
+    Multicore: bring up multiple HARTs last, once one HART is rock-solid.
+
+Adding Features
+
+After each part, diff your output against the golden reference from step 1. If the architectural result ever changes when you add a feature, you have a bug in that feature, not in the program. This one habit will save you more debugging time than anything else in the course.
+Suggested Build Order
+
+The parts of this document are written to be implemented roughly in order, but a few foundational pieces from later sections are worth pulling forward.
+Step 	Build 	Covered
+
+1
+	
+
+Config parsing (switches + file + precedence), memory allocation, register file, sign-extend
+	
+
+Part I
+
+2
+	
+
+The two-phase barrier clock and the double-buffered pipeline register
+	
+
+Part I (Multithreading and Locking)
+
+3
+	
+
+ELF loader, verified against viewelf memory dumps
+	
+
+Part II
+
+4
+	
+
+Fetch (single stage) feeding the golden-reference loop
+	
+
+Part III
+
+5
+	
+
+Decode: instruction types, operands, ALU-op selection
+	
+
+Part IV
+
+6
+	
+
+Execute: the ALU and NZCV flags
+	
+
+Part V (ALU Operations)
+
+7
+	
+
+Memory and writeback, including syscalls; full functional core complete
+	
+
+Parts VI, VII
+
+8
+	
+
+Overlap the five stages; add hazards, then branch prediction
+	
+
+Pipeline Hazards
+
+9
+	
+
+Cache hierarchy, coherency, TLB/MMU behind the memory seam; then multiple HARTs
+	
+
+Part I (Cache, SATP)
+Testing and Hygiene
+
+    Version control. Commit at every milestone and tag the working golden reference. When a later change breaks something, you can diff against a known-good state.
+
+    Golden-diff harness. Keep a script that runs every test ELF and compares output to expected. Run it after every change; a feature that alters architectural output has a bug.
+
+    Determinism is a feature. The barrier makes runs repeatable. If output changes between identical runs, you have a race, which is almost always a stage reading a "next" buffer or touching shared state without the right lock. Fix the race; do not paper over it.
+
+    One concern per file. Each part is submitted as its own file, so keep clean seams between them from the beginning rather than untangling a monolith at submission time.
+
+Wrong Turns to Avoid
+
+These shortcuts feel fine early and quietly cripple you later:
+
+    Poking raw memory from a stage. Bypasses the seam between the pipeline stages and where the cache/TLB/MMU must live. Always go through the memory interface.
+
+    Hardcoding a single HART. Baking "HART 0" assumptions into the register file, predictor, or L1/L2 makes the multicore step a rewrite. Parameterize by HART id from the start.
+
+    Skipping the double-buffered latch. Writing results directly into "current" latches works for a single instruction and then races the moment you go multithreaded.
+
+    Forwarding before stalling. Get the always-correct stall working first; add forwarding as an optimization you can validate against it.
+
+    Host-sized arithmetic for immediates and flags. Relying on the host’s int width for sign extension or the carry flag produces platform-dependent bugs. Do width-explicit math (see ALU Operations for the NZCV computation).
